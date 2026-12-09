@@ -478,10 +478,13 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 		self.viewMode = "COMPARE"
 	end)
 	self.controls.modeCompare.locked = function() return self.viewMode == "COMPARE" end
-	self.controls.modeAtlas = new("ButtonControl"):ButtonControl({"LEFT",self.controls.modeCompare,"RIGHT"}, {4, 0, 98, 20}, locale.Label("Atlas Tree"), function()
+	self.controls.modeAtlas = new("ButtonControl"):ButtonControl({"LEFT",self.controls.modeCompare,"RIGHT"}, {4, 0, 82, 20}, locale.Label("Atlas Tree"), function()
 		self.viewMode = "ATLAS"
 	end)
 	self.controls.modeAtlas.locked = function() return self.viewMode == "ATLAS" end
+	self.controls.modeGenesis = new("ButtonControl"):ButtonControl({"LEFT",self.controls.modeAtlas,"RIGHT"}, {4, 0, 62, 20},
+		function() return locale.language == "zh-CN" and "起源之树" or "Genesis" end, function() self.viewMode = "GENESIS" end)
+	self.controls.modeGenesis.locked = function() return self.viewMode == "GENESIS" end
 	-- Skills
 	self.controls.mainSkillLabel = new("LabelControl"):LabelControl({"TOPLEFT",self.anchorSideBar,"TOPLEFT"}, {0, 80, 300, 16}, locale.Label("^7Main Skill:"))
 	self.controls.mainSocketGroup = new("DropDownControl"):DropDownControl({"TOPLEFT",self.controls.mainSkillLabel,"BOTTOMLEFT"}, {0, 2, 300, 18}, nil, function(index, value)
@@ -1027,7 +1030,7 @@ end
 function buildMode:Save(xml)
 	xml.attrib = {
 		targetVersion = self.targetVersion,
-		viewMode = self.viewMode == "ATLAS" and "TREE" or self.viewMode,
+		viewMode = (self.viewMode == "ATLAS" or self.viewMode == "GENESIS") and "TREE" or self.viewMode,
 		level = tostring(self.characterLevel),
 		className = self.spec.curClassName,
 		ascendClassName = self.spec.curAscendClassName,
@@ -1328,6 +1331,9 @@ function buildMode:OnFrame(inputEvents)
 	elseif self.viewMode == "ATLAS" then
 		self.atlasTab = self.atlasTab or new("AtlasTab"):AtlasTab(self)
 		self.atlasTab:Draw(tabViewPort, inputEvents)
+	elseif self.viewMode == "GENESIS" then
+		self.genesisTab = self.genesisTab or new("GenesisTab"):GenesisTab(main.userPath)
+		self.genesisTab:Draw(tabViewPort, inputEvents)
 	end
 
 	-- Draw overlay panes on top of all tab content (last = topmost)

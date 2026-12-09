@@ -40,6 +40,9 @@ LUA_OVERLAY = (
     "Classes/DropDownControl.lua",
     "Classes/ButtonControl.lua",
     "Classes/CalcsTab.lua",
+    "Classes/GenesisTab.lua",
+    "Data/Genesis/3_30/tree.json",
+    "Data/Genesis/3_30/Presets.lua",
     "Classes/CheckBoxControl.lua",
     "Classes/ConfigTab.lua",
     "Classes/GemSelectControl.lua",
@@ -55,6 +58,7 @@ LUA_OVERLAY = (
     "Modules/Build.lua",
     "Modules/BuildList.lua",
     "Modules/Localization.lua",
+    "Modules/GenesisTree.lua",
     "Modules/MacCjkFont.lua",
     "Modules/Main.lua",
 )
@@ -131,6 +135,8 @@ locale.SetLanguage("zh-CN")
 
         glyph_sources = [src / "Locales/zhCN.lua"]
         glyph_sources.extend(sorted((src / "Locales/Atlas").glob("*.json")))
+        glyph_sources.extend(src / path for path in ("Classes/GenesisTab.lua",
+            "Data/Genesis/3_30/tree.json", "Data/Genesis/3_30/Presets.lua"))
         game = src / "Locales/Game"
         if game.exists():
             shutil.rmtree(game)
