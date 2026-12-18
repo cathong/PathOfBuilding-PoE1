@@ -57,6 +57,11 @@ function calcLib.validateGemLevel(gemInstance)
 	end
 end
 
+-- Separate from generic effect so a belt can affect only one flask base.
+function calcLib.flaskBaseEffectStat(baseName)
+	return baseName:gsub("%s+", "") .. "Effect"
+end
+
 -- Evaluate a skill type postfix expression
 function calcLib.doesTypeExpressionMatch(checkTypes, skillTypes, minionTypes)
 	local stack = { }

@@ -51,6 +51,9 @@ end
 
 -- The build module; once a build is loaded, you can find all the good stuff in here
 build = __mainObject__.main.modes["BUILD"]
+-- Headless builds have no writable profile by default. Automatic saves on
+-- build switches would write to /Builds or leave a blocking error dialog.
+__mainObject__.main.disableDevAutoSave = true
 
 -- Here's some helpful helper functions to help you get started
 function newBuild()

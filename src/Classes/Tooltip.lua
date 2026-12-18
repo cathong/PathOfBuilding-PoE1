@@ -3,6 +3,7 @@
 -- Class: Tooltip
 -- Tooltip
 --
+local locale = require("Modules.Localization")
 local ipairs = ipairs
 local t_insert = table.insert
 local m_max = math.max
@@ -40,7 +41,6 @@ for _, recipeName in pairs(recipeNames) do
 	recipeImages[recipeName]:Load("TreeData/" .. recipeName .. ".png", "CLAMP")
 end
 
-
 -- spell-checker: disable
 local headerConfigs = {
 	RELIC = {left="Assets/itemsheaderfoilleft.png",middle="Assets/itemsheaderfoilmiddle.png",right="Assets/itemsheaderfoilright.png",height=54,sideWidth=47,middleWidth=52,textYOffset=3,allowInfluenceIcon=true},
@@ -56,6 +56,7 @@ local headerConfigs = {
 	ASCENDANCY = {left="Assets/ascendancypassiveheaderleft.png",middle="Assets/ascendancypassiveheadermiddle.png",right="Assets/ascendancypassiveheaderright.png",height=38,sideWidth=33,middleWidth=38,textYOffset=6},
 	MASTERY = {left="Assets/masteryheaderunallocatedleft.png",middle="Assets/masteryheaderunallocatedmiddle.png",right="Assets/masteryheaderunallocatedright.png",height=38,sideWidth=33,middleWidth=38,textYOffset=6},
 	MASTERYALLOC = {left="Assets/masteryheaderallocatedleft.png",middle="Assets/masteryheaderallocatedmiddle.png",right="Assets/masteryheaderallocatedright.png",height=38,sideWidth=33,middleWidth=38,textYOffset=6},
+	VISCERA = {left="Assets/itemsheadervisceraleft.png",middle="Assets/itemsheadervisceramiddle.png",right="Assets/itemsheadervisceraright.png",height=38,sideWidth=38,middleWidth=38,textYOffset=6},
 }
 local headerInfluence = {
 	Fractured = "Assets/fracturedicon.png",
@@ -122,6 +123,7 @@ function TooltipClass:Clear(clearUpdateParams)
 	self.recipe = nil
 	self.center = false
 	self.maxWidth = nil
+	self.rawText = false
 	---@type string|[number, number, number]
 	self.color = { 0.5, 0.3, 0 }
 	t_insert(self.blocks, { height = 0 })
@@ -147,6 +149,11 @@ function TooltipClass:CheckForUpdate(...)
 	end
 end
 
+local function textWidth(tooltip, ...)
+	if tooltip.rawText then return locale.WidthRaw(...) end
+	return DrawStringWidth(...)
+end
+
 function TooltipClass:AddLine(size, text, font, modLine, background)
 	if text then
 		local fontToUse
@@ -162,7 +169,11 @@ function TooltipClass:AddLine(size, text, font, modLine, background)
 				self.blocks[#self.blocks].height = self.blocks[#self.blocks].height + size + 2
 			end
 			if self.maxWidth then
-				for _, wrappedLine in ipairs(main:WrapString(line, size, self.maxWidth - H_PAD)) do
+				local width = self.maxWidth - H_PAD
+				local lines = self.rawText and locale.WrapCjk(line, width, function(value)
+					return locale.WidthRaw(size, fontToUse, value)
+				end) or main:WrapString(line, size, width)
+				for _, wrappedLine in ipairs(lines) do
 					t_insert(self.lines, { size = size, text = wrappedLine, block = #self.blocks, font = fontToUse, center = self.center, modLine = modLine, background = background })
 				end
 			else
@@ -188,8 +199,8 @@ function TooltipClass:AddSeparator(size)
 	local separatorImage = nil
 
 	if self.tooltipHeader then
-		local rarity = tostring(self.tooltipHeader):upper()
-		separatorImage = getCachedImage(separatorConfigs[rarity] or separatorConfigs.NORMAL)
+		local headerType = tostring(self.tooltipHeader):upper()
+		separatorImage = getCachedImage(separatorConfigs[headerType] or separatorConfigs.NORMAL)
 	end
 
 	local lastBlock = lastLine and lastLine.block or 1
@@ -208,7 +219,7 @@ function TooltipClass:GetSize()
 			ttH = ttH + data.size + 2
 		end
 		if data.text then
-			ttW = m_max(ttW, DrawStringWidth(data.size, data.font, data.text))
+			ttW = m_max(ttW, textWidth(self, data.size, data.font, data.text))
 		end
 	end
 
@@ -216,7 +227,7 @@ function TooltipClass:GetSize()
 	if self.recipe and self.lines[1] then
 		local title = self.lines[1]
 		local font = main.showFlavourText and "FONTIN SC" or "VAR"
-		local imageX = DrawStringWidth(title.size, font, title.text) + title.size
+		local imageX = textWidth(self, title.size, font, title.text) + title.size
 		local recipeTextSize = (title.size * 3) / 4
 		for _, recipeName in ipairs(self.recipe) do
 			-- Trim "Oil" from the recipe name, which normally looks like "GoldenOil"
@@ -224,7 +235,7 @@ function TooltipClass:GetSize()
 			if #recipeNameShort > 3 and recipeNameShort:sub(-3) == "Oil" then
 				recipeNameShort = recipeNameShort:sub(1, #recipeNameShort - 3)
 			end
-			imageX = imageX + DrawStringWidth(recipeTextSize, font, recipeNameShort) + title.size * 1.25
+			imageX = imageX + textWidth(self, recipeTextSize, font, recipeNameShort) + title.size * 1.25
 		end
 		ttW = m_max(ttW, imageX)
 	end
@@ -281,14 +292,14 @@ function TooltipClass:CalculateColumns(ttY, ttX, ttH, ttW, viewPort)
 			local padding = 4
 
 			-- Measure total width for centering
-			local totalWidth = DrawStringWidth(titleSize, font, title.text)
+			local totalWidth = textWidth(self, titleSize, font, title.text)
 			local oilWidths = {}
 			for _, r in ipairs(self.recipe) do
 				local rn = r
 				if #rn > 3 and rn:sub(-3) == "Oil" then
 					rn = rn:sub(1, #rn - 3)
 				end
-				local textW = DrawStringWidth(recipeTextSize, font, rn)
+				local textW = textWidth(self, recipeTextSize, font, rn)
 				local iconW = titleSize
 				table.insert(oilWidths, {rn, r, textW, iconW})
 				totalWidth = totalWidth + textW + iconW + padding
@@ -298,7 +309,7 @@ function TooltipClass:CalculateColumns(ttY, ttX, ttH, ttW, viewPort)
 			local curX = ttX + ttW / 2 - totalWidth / 2
 			-- Draw title
 			t_insert(drawStack, {curX, y + (titleSize - titleSize)/2, "LEFT", titleSize, font, title.text})
-			curX = curX + DrawStringWidth(titleSize, font, title.text) + (H_PAD / 2)
+			curX = curX + textWidth(self, titleSize, font, title.text) + (H_PAD / 2)
 
 			-- Draw oils
 			local maxOilHeight = 0
@@ -350,7 +361,7 @@ function TooltipClass:CalculateColumns(ttY, ttX, ttH, ttW, viewPort)
 
 			-- track max width for extra columns
 			if columns > 1 then
-				extraColumnWidth = m_max(extraColumnWidth, DrawStringWidth(data.size, font, data.text) + H_PAD)
+				extraColumnWidth = m_max(extraColumnWidth, textWidth(self, data.size, font, data.text) + H_PAD)
 			end
 
 		elseif data.separatorImage and main.showFlavourText then
@@ -426,15 +437,15 @@ function TooltipClass:Draw(x, y, w, h, viewPort)
 	-- ensure ttW is at least title width + 50 pixels, this fixes the header image for Magic items and some Tree passives.
 	if self.tooltipHeader and self.lines[1] and self.lines[1].text then
 		local font = main.showFlavourText and "FONTIN SC" or "VAR"
-		local titleW = DrawStringWidth(self.lines[1].size, font, self.lines[1].text)
+		local titleW = textWidth(self, self.lines[1].size, font, self.lines[1].text)
 		if titleW + 50 > ttW then
 			ttW = titleW + 50
 		end
 	end
 	local config
 	if self.tooltipHeader and main.showFlavourText and self.lines[1] and self.lines[1].text then
-		local rarity = tostring(self.tooltipHeader):upper()
-		config = headerConfigs[rarity] or headerConfigs.NORMAL
+		local headerType = tostring(self.tooltipHeader):upper()
+		config = headerConfigs[headerType] or headerConfigs.NORMAL
 		self.titleYOffset = config.textYOffset or 0
 	end
 	local ttX = x
@@ -485,8 +496,8 @@ function TooltipClass:Draw(x, y, w, h, viewPort)
 
 	-- Item header (drawn within borders)
 	if self.tooltipHeader and main.showFlavourText and self.lines[1] and self.lines[1].text then
-		local rarity = tostring(self.tooltipHeader):upper()
-		local config = headerConfigs[rarity] or headerConfigs.NORMAL
+		local headerType = tostring(self.tooltipHeader):upper()
+		local config = headerConfigs[headerType] or headerConfigs.NORMAL
 
 		self.titleYOffset = config.textYOffset or 0
 
@@ -570,7 +581,7 @@ function TooltipClass:Draw(x, y, w, h, viewPort)
 				-- Only skip first separator for items and skill gems
 				local tooltipType = self.tooltipHeader and tostring(self.tooltipHeader):upper() or ""
 				if main.showFlavourText and not firstSeparatorSkipped and
-				(tooltipType == "RELIC" or tooltipType == "UNIQUE" or tooltipType == "RARE" or tooltipType == "MAGIC" or tooltipType == "GEM") then
+				(tooltipType == "RELIC" or tooltipType == "UNIQUE" or tooltipType == "RARE" or tooltipType == "MAGIC" or tooltipType == "GEM" or tooltipType == "VISCERA") then
 					firstSeparatorSkipped = true
 					skip = true
 				else
@@ -624,7 +635,11 @@ function TooltipClass:Draw(x, y, w, h, viewPort)
 			end
 
 			-- Draw text line
-			DrawString(unpack(line))
+			if self.rawText then
+				locale.DrawRaw(unpack(line))
+			else
+				DrawString(unpack(line))
+			end
 			if line.strikethrough then
 				local textX = line[1]
 				local textY = line[2]
@@ -632,7 +647,7 @@ function TooltipClass:Draw(x, y, w, h, viewPort)
 				local size = line[4]
 				local font = line[5]
 				local text = line[6]
-				local textW = DrawStringWidth(size, font, text)
+				local textW = textWidth(self, size, font, text)
 				local strikeX = align == "CENTER_X" and (textX - textW / 2) or textX
 				local strikeY = textY + size / 2
 				SetDrawColor(0.75, 0.75, 0.75, 0.35)
@@ -657,6 +672,7 @@ function TooltipClass:Draw(x, y, w, h, viewPort)
 	-- draw horizontal borders
 	DrawImage(nil, ttX, ttY, totalDrawWidth, BORDER_WIDTH) -- top
 	DrawImage(nil, ttX, ttY + maxColumnHeight - BORDER_WIDTH, totalDrawWidth, BORDER_WIDTH) -- bottom
+	SetDrawColor(1, 1, 1) -- Reset draw color to white as it messes with Spectre Library
 
 	-- draw child tooltips for item skills. these are placed directly to the right of the main
 	-- tooltip, growing downwards, unless they would go outside the viewport, in which case they

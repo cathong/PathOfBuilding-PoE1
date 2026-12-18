@@ -87,7 +87,9 @@ function main:Init()
 	if not ignoreBuild then
 		self:SetMode("BUILD", false, "Unnamed build")
 	end
-	if locale.macFont then
+	if launch.portableAtlas then
+		self.userPath = GetScriptPath() .. "/User/"
+	elseif locale.macFont then
 		-- The native launcher may replace the extracted src directory on upgrade.
 		self.userPath = GetScriptPath() .. "/../User/"
 	elseif launch.devMode or (GetScriptPath() == GetRuntimePath() and not launch.installedMode) then
@@ -163,6 +165,8 @@ function main:Init()
 	self.uniqueDB = { list = { }, byTitle = { }, loading = true }
 	---@type ItemDBData
 	self.rareDB = { list = {}, loading = true }
+	---@type ItemDBData
+	self.visceraDB = { list = {}, loading = true }
 
 	local function loadItemDBs()
 		for type, typeList in pairsYield(data.uniques) do
@@ -202,6 +206,19 @@ function main:Init()
 
 		self.rareDB.loading = nil
 		ConPrintf("Rares loaded")
+
+		for _, raw in pairsYield(data.viscera) do
+			local newItem = new("Item"):Item(raw, "NORMAL", true)
+			if newItem.base then
+				newItem:BuildAndParseRaw()
+				self.visceraDB.list[newItem.name] = newItem
+			elseif launch.devMode then
+				ConPrintf("Viscera DB unrecognised item:\n%s", raw)
+			end
+		end
+
+		self.visceraDB.loading = nil
+		ConPrintf("Viscera loaded")
 	end
 
 	if self.saveNewModCache then
@@ -254,7 +271,7 @@ function main:Init()
 		launch:CheckForUpdate()
 	end)
 	self.controls.checkUpdate.shown = function()
-		return not launch.devMode and (not launch.updateAvailable or launch.updateAvailable == "none")
+		return not launch.portableAtlas and not launch.devMode and (not launch.updateAvailable or launch.updateAvailable == "none")
 	end
 	self.controls.checkUpdate.label = function()
 		return launch.updateCheckRunning and launch.updateProgress or "Check for Update"
@@ -284,7 +301,7 @@ function main:Init()
 	ToastNotification:Init(self.anchorMain)
 
 	if launch.devMode and GetTime() >= 0 and GetTime() < 15000 then
-		ToastNotification:Add([[
+		ToastNotification:Add(locale.Text([[
 ^xFF7700Warning: ^7Developer Mode active!
 The program is currently running in developer
 mode, which is not intended for normal use.
@@ -292,7 +309,7 @@ If you are not expecting this, then you may have
 set up the program from the source .zip instead
 of using one of the installers. If that is the case,
 please reinstall using one of the installers from
-the "Releases" section of the GitHub page.]])
+the "Releases" section of the GitHub page.]]))
 	end
 
 	self.onFrameFuncs = {
@@ -355,7 +372,7 @@ function main:SaveModCache()
 				out:write("end)();(function()\n")
 				count = 0
 			else
-				count += 1
+				count = count + 1
 			end
 		end
 	end
@@ -1843,6 +1860,14 @@ do
 		end
 		return wrapTable
 	end
+end
+
+-- Local build link integration
+do
+    local ok, bridgeError = pcall(dofile, GetScriptPath() .. '/../LocalBuildLinks/open.lua')
+    if not ok then
+        ConPrintf('Local build links: %s', tostring(bridgeError))
+    end
 end
 
 return main

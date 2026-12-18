@@ -14,6 +14,17 @@ local m_floor = math.floor
 
 local gemTooltip = require("Classes.GemTooltip")
 local toolTipText = "Prefix tag searches with a colon and exclude tags with a dash. e.g. :fire:lightning:-cold:area"
+local chineseTags = {
+	["主动"] = "grants_active_skill", ["辅助"] = "support", ["力量"] = "strength",
+	["敏捷"] = "dexterity", ["智慧"] = "intelligence", ["智力"] = "intelligence",
+	["攻击"] = "attack", ["法术"] = "spell", ["近战"] = "melee", ["投射物"] = "projectile",
+	["范围"] = "area", ["效果区域"] = "area", ["光环"] = "aura", ["持续时间"] = "duration",
+	["火焰"] = "fire", ["冰冷"] = "cold", ["闪电"] = "lightning", ["物理"] = "physical",
+	["混沌"] = "chaos", ["图腾"] = "totem", ["地雷"] = "mine", ["陷阱"] = "trap",
+	["召唤生物"] = "minion", ["吟唱"] = "channelling", ["持续吟唱"] = "channelling",
+	["诅咒"] = "curse", ["魔蛊"] = "hex", ["印记"] = "mark", ["烙印"] = "brand",
+	["瓦尔"] = "vaal", ["位移"] = "movement", ["战吼"] = "warcry", ["触发"] = "trigger",
+}
 local imbuedTooltipText = "\"Socketed in\" item must be set in order to add an imbued support.\nOnly one imbued support is allowed per item."
 
 ---@class GemSelectControl: EditControl
@@ -27,7 +38,7 @@ local GemSelectClass = newClass("GemSelectControl", "EditControl")
 ---@param forceTooltip boolean
 ---@param imbued boolean
 function GemSelectClass:GemSelectControl(anchor, rect, skillsTab, index, changeFunc, forceTooltip, imbued)
-	self:EditControl(anchor, rect, nil, nil, "^ %a':-")
+	self:EditControl(anchor, rect, nil, nil, "%c")
 	self.controls.scrollBar = new("ScrollBarControl"):ScrollBarControl({ "TOPRIGHT", self, "TOPRIGHT" }, {-1, 0, 18, 0}, (self.height - 4) * 4)
 	self.controls.scrollBar.y = function()
 		local width, height = self:GetSize()
@@ -124,7 +135,7 @@ function GemSelectClass:PopulateGemList()
 
 	for gemId, gemData in pairs(self.skillsTab.build.data.gems) do
 		if not gemData.grantedEffect.hideFromGemList and (self.sortGemsBy and gemData.tags[self.sortGemsBy] == true or not self.sortGemsBy) then
-			local levelRequirement = gemData.grantedEffect.levels[1].levelRequirement or 1
+			local levelRequirement = gemData.grantedEffect.levels[gemData.grantedEffect.previewLevel or 1].levelRequirement or 1
 			if characterLevel >= levelRequirement or not matchLevel then
 				local isLegacyAwakened = gemData.grantedEffect.legacy and gemData.grantedEffect.plusVersionOf
 				if self.imbuedSelect then
@@ -132,7 +143,7 @@ function GemSelectClass:PopulateGemList()
 					if gemData.grantedEffect.support and not gemData.tagString:match("Exceptional") and not isLegacyAwakened and (not gemData.secondaryGrantedEffect or gemData.secondaryGrantedEffect.support) then
 						self.gems["Default:" .. gemId] = gemData
 					end
-				else
+				elseif not gemData.grantedEffect.imbuedOnly then
 					if (showExceptional or showAll) and (isLegacyAwakened or gemData.tagString:match("Exceptional")) then
 						if self.skillsTab.showLegacyGems or not gemData.grantedEffect.legacy then
 							self.gems["Default:" .. gemId] = gemData
@@ -169,7 +180,7 @@ function GemSelectClass:BuildList(buf)
 
 	self.controls.scrollBar.offset = 0
 	wipeTable(self.list)
-	self.searchStr = buf .. self.mode
+	self.searchStr = buf:gsub("：", ":") .. self.mode
 	self.mode = ""
 	if #self.searchStr > 0 then
 		local added = { }
@@ -182,22 +193,26 @@ function GemSelectClass:BuildList(buf)
 
 		-- Search for gem name using increasingly broad search patterns
 		local lowerSearch = searchTerm:lower()
+		local literalSearch = lowerSearch:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
 		local patternList = {
-			"^ " .. lowerSearch.."$", -- Exact match
-			"^" .. lowerSearch:gsub("%a", " %0%%l+") .. "$", -- Simple abbreviation ("CtF" -> "Cold to Fire")
-			"^ " .. lowerSearch, -- Starts with
-			lowerSearch, -- Contains
+			"^ " .. literalSearch.."$", -- Exact match
+			"^" .. literalSearch:gsub("([a-z])", " %1%%l+") .. "$", -- Simple abbreviation ("CtF" -> "Cold to Fire")
+			"^ " .. literalSearch, -- Starts with
+			literalSearch, -- Contains
 		}
 		for i, pattern in ipairs(patternList) do
 			local matchList = { }
 			for gemId, gemData in pairs(self.gems) do
-				if self:FilterSupport(gemId, gemData) and not added[gemId] and ((" "..gemData.name:lower()):match(pattern)) then
-					addThisGem = true
+				local cnName = locale.Term("gems", gemData.name, true)
+				if self:FilterSupport(gemId, gemData) and not added[gemId] and ((" " .. gemData.name:lower()):match(pattern)
+					or (cnName ~= gemData.name and (" " .. cnName:lower()):match(pattern))) then
+					local addThisGem = true
 					if #tagsList > 0 then
 						for _, tag in ipairs(tagsList) do
 							local tagName = tag:gsub("%s+", ""):lower()
 							local negateTag = tagName:sub(1, 1) == "-"
 							if negateTag then tagName = tagName:sub(2) end
+							tagName = chineseTags[tagName] or tagName
 							if tagName == "active" then
 								tagName = "grants_active_skill"
 							elseif tagName == "int" then
@@ -236,7 +251,7 @@ function GemSelectClass:BuildList(buf)
 					elseif searchTerm == "dex" then
 						searchTerm = "dexterity"
 					end
-					if self:FilterSupport(gemId, gemData) and not added[gemId] and gemData.tags[searchTerm:lower()] == true then
+					if self:FilterSupport(gemId, gemData) and not added[gemId] and gemData.tags[chineseTags[searchTerm] or searchTerm:lower()] == true then
 						t_insert(matchList, gemId)
 						added[gemId] = true
 					end
@@ -456,7 +471,9 @@ function GemSelectClass:UpdateGem(setText, addUndo, focusLost)
 	local gemId = self.list[m_max(self.selIndex, 1)]
 	-- don't process unless the buffer equals an actual gem, whether typed, clicked, or navigated with arrows
 	-- we don't nil the gemId here if it doesn't match because the imbuedGemSelect and slotGemSelect have different paths
-	local bufMatchesGem = (self.gems[gemId] and self.buf:lower() == self.gems[gemId].name:lower())
+	local gem = self.gems[gemId]
+	local bufMatchesGem = gem and (self.buf:lower() == gem.name:lower()
+		or self.buf:lower() == locale.Term("gems", gem.name, true):lower())
 
 	if self.buf:match("%S") and self.gems[gemId] then
 		self.gemId = gemId

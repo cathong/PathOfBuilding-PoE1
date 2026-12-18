@@ -5,6 +5,7 @@
 -- Used by both the startup build list (Modules/BuildList) and the
 -- "Import from Folder" popup in the Compare tab.
 --
+local locale = require("Modules.Localization")
 local t_insert = table.insert
 
 local buildSortDropList = {
@@ -50,24 +51,25 @@ local function ReadBuild(subPath, fileName, modified)
 	}
 end
 
+local function contains(value, query)
+	return value and value:lower():find(query, 1, true)
+end
+
 local function MatchEntry(entry, terms)
 	for _, term in ipairs(terms) do
-		local termLower = term:lower()
-		local val = termLower:match("^class:(.*)$")
-		if val then
-			if val ~= "" then
-				local match = (entry.className and entry.className:lower():find(val, 1, true)) or
-				              (entry.ascendClassName and entry.ascendClassName:lower():find(val, 1, true)) or
-				              (entry.folderName and entry.folderName:lower():find(val, 1, true))
-				if not match then return false end
-			end
-		else
-			local match = (entry.buildName and entry.buildName:lower():find(termLower, 1, true)) or
-			              (entry.folderName and entry.folderName:lower():find(termLower, 1, true)) or
-			              (entry.className and entry.className:lower():find(termLower, 1, true)) or
-			              (entry.ascendClassName and entry.ascendClassName:lower():find(termLower, 1, true)) or
-			              (entry.subPath and entry.subPath:lower():find(termLower, 1, true))
-			if not match then return false end
+		local termLower = term:lower():gsub("：", ":")
+		local class = termLower:match("^class:(.*)$") or termLower:match("^职业:(.*)$")
+		local query = class or termLower
+		local matchesClass = contains(entry.className, query) or contains(entry.ascendClassName, query)
+			or contains(entry.folderName, query)
+		if not matchesClass and query:find("[\128-\255]") then
+			matchesClass = contains(locale.Display(entry.className, true), query)
+				or contains(locale.Display(entry.ascendClassName, true), query)
+		end
+		if class then
+			if query ~= "" and not matchesClass then return false end
+		elseif not (matchesClass or contains(entry.buildName, query) or contains(entry.subPath, query)) then
+			return false
 		end
 	end
 	return true

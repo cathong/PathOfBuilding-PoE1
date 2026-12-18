@@ -18,6 +18,16 @@ SetMainObject(launch)
 jit.opt.start('maxtrace=4000','maxmcode=8192')
 collectgarbage("setpause", 400)
 
+function GetVirtualScreenSize()
+	local width, height = GetScreenSize()
+	local scale = GetScreenScale and GetScreenScale() or 1.0
+	if scale ~= 1.0 then
+		width = math.floor(width / scale)
+		height = math.floor(height / scale)
+	end
+	return width, height
+end
+
 function launch:OnInit()
 	self.devMode = false
 	self.installedMode = false
@@ -27,7 +37,10 @@ function launch:OnInit()
 	self.lastUpdateCheck = GetTime()
 	self.subScripts = { }
 	self.startTime = startTime
-	local firstRunFile = io.open("first.run", "r")
+	local portableMarker = io.open("portable-atlas.cfg", "r")
+	self.portableAtlas = portableMarker ~= nil
+	if portableMarker then portableMarker:close() end
+	local firstRunFile = not self.portableAtlas and io.open("first.run", "r")
 	if firstRunFile then
 		firstRunFile:close()
 		os.remove("first.run")
@@ -56,7 +69,7 @@ function launch:OnInit()
 			end
 		end
 	end
-	if localManXML and not self.versionBranch and not self.versionPlatform then
+	if localManXML and not self.portableAtlas and not self.versionBranch and not self.versionPlatform then
 		-- Looks like a remote manifest, so we're probably running from a repository
 		-- Enable dev mode to disable updates and set user path to be the script path
 		self.devMode = true
@@ -67,6 +80,11 @@ function launch:OnInit()
 		installedFile:close()
 	end
 	RenderInit("DPI_AWARE")
+	if self.portableAtlas then
+		local locale = require("Modules.Localization")
+		locale.macFont = require("Modules.MacCjkFont")
+		locale.SetLanguage("zh-CN")
+	end
 	ConPrintf("Loading main script...")
 	local errMsg
 	errMsg, self.main = PLoadModule("Modules/Main")
@@ -337,6 +355,7 @@ function launch:ApplyUpdate(mode)
 end
 
 function launch:CheckForUpdate(inBackground)
+	if self.portableAtlas then return end
 	if self.updateCheckRunning then
 		return
 	end

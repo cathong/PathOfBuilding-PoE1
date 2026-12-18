@@ -3,6 +3,7 @@
 -- Class: Item DB
 -- Item DB control.
 --
+local locale = require("Modules.Localization")
 local pairs = pairs
 local ipairs = ipairs
 local t_insert = table.insert
@@ -28,6 +29,7 @@ function ItemDBClass:ItemDBControl(anchor, rect, itemsTab, db, dbType)
 	self.itemsTab = itemsTab
 	self.db = db
 	self.dbType = dbType
+	self.reserveIconSpace = true
 	self.dragTargetList = { }
 	self.sortControl = { 
 		NAME = { key = "name", dir = "ASCEND", func = function(a,b) return a:gsub("^The ","") < b:gsub("^The ","") end },
@@ -39,7 +41,10 @@ function ItemDBClass:ItemDBControl(anchor, rect, itemsTab, db, dbType)
 	self.leaguesAndTypesLoaded = false
 	self.leagueList = { "Any league", "No league" }
 	self.typeList = { "Any type", "Armour", "Jewellery", "One Handed Melee", "Two Handed Melee" }
-	self.slotList = { "Any slot", "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring", "Belt", "Jewel", "Flask", "Graft 1", "Graft 2" }
+	self.slotList = { "Any slot", "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring", "Belt", "Jewel", "Flask", "Graft 1", "Graft 2",
+		-- Wickerman (3.30)
+		"Head", "Body", "Arm", "Leg"
+	}
 	local baseY = dbType == "RARE" and -22 or -62
 	self.controls.slot = new("DropDownControl"):DropDownControl({"BOTTOMLEFT",self,"TOPLEFT"}, {0, baseY, 179, 18}, self.slotList, function(index, value)
 		self.listBuildFlag = true
@@ -148,9 +153,15 @@ function ItemDBClass:DoesItemMatchFilters(item)
 			return false
 		end
 	end
-	local searchStr = self.controls.search.buf:lower():gsub("[%-%.%+%[%]%$%^%%%?%*]", "%%%0")
+	local query = self.controls.search.buf:lower()
+	local chinese = query:find("[\128-\255]")
+	local searchStr = query:gsub("[%-%.%+%[%]%$%^%%%?%*]", "%%%0")
 	if searchStr:match("%S") then
 		local found = false
+		local function matches(raw)
+			local err, match = PCall(string.matchOrPattern, raw:lower(), searchStr)
+			return (not err and match) or (chinese and StripEscapes(locale.Display(raw, true)):lower():find(query, 1, true))
+		end
 		local mode = self.controls.searchMode.selIndex
 		if mode == 1 or mode == 2 then
 			-- check if any explicit mods have a mutated line
@@ -161,22 +172,23 @@ function ItemDBClass:DoesItemMatchFilters(item)
 					break
 				end
 			end
-			local err, match = PCall(string.matchOrPattern, searchName, searchStr)
-			if not err and match then
-				found = true
+			found = matches(searchName)
+			if chinese and not found then
+				local name = item.type == "Viscera" and locale.Term("items", item.title or item.name, true)
+					or item.title and locale.Term("uniques", item.title, true) or item.name
+				local base = locale.Term("items", item.baseName, true)
+				found = (name .. " " .. base):lower():find(query, 1, true)
 			end
 		end
 		if mode == 1 or mode == 3 then
 			for _, line in pairs(item.enchantModLines) do
-				local err, match = PCall(string.matchOrPattern, line.line:lower(), searchStr)
-				if not err and match then
+				if matches(line.line) then
 					found = true
 					break
 				end
 			end
 			for _, line in pairs(item.implicitModLines) do
-				local err, match = PCall(string.matchOrPattern, line.line:lower(), searchStr)
-				if not err and match then
+				if matches(line.line) then
 					found = true
 					break
 				end
@@ -184,12 +196,7 @@ function ItemDBClass:DoesItemMatchFilters(item)
 			for _, line in pairs(item.explicitModLines) do
 				-- Include the other side of Foulborn transformations in modifier searches.
 				local newMod = line.newModId and (data.itemMods.ItemExclusive[line.newModId] or data.itemMods.Foulborn[line.newModId])
-				local searchLine = line.line:lower()
-				if newMod then
-					searchLine = searchLine .. table.concat(newMod, " "):lower()
-				end
-				local err, match = PCall(string.matchOrPattern, searchLine, searchStr)
-				if not err and match then
+				if matches(line.line) or (newMod and matches(table.concat(newMod, " "))) then
 					found = true
 					break
 				end
@@ -331,6 +338,10 @@ function ItemDBClass:GetRowValue(column, index, item)
 	if item and column == 1 then
 		return colorCodes[item.rarity] .. item.name
 	end
+end
+
+function ItemDBClass:GetRowIcon(column, index, item)
+	return item and self.itemsTab:GetItemIcon(item)
 end
 
 function ItemDBClass:AddValueTooltip(tooltip, index, item)

@@ -5,6 +5,8 @@
 --
 
 ---@class SearchHost
+local utf8 = require("lua-utf8")
+local locale = require("Modules.Localization")
 local SearchHostClass = newClass("SearchHost")
 
 function SearchHostClass:SearchHost(listAccessor, valueAccessor, ignoreOrder)
@@ -24,27 +26,12 @@ local function splitWords(s)
 	return words
 end
 
-local function letterToCaselessPattern(c)
-	return string.format("[%s%s]", string.lower(c), string.upper(c))
-end
-
-local function wordsToCaselessPatterns(words)
-	local patterns = {}
-	for idx = 1, #words do
-		-- escape all non alphanumeric chars
-		patterns[idx] = string.gsub(words[idx], "%W", "%%%1")
-		-- make pattern case insensitive
-		patterns[idx] = string.gsub(patterns[idx], "%a", letterToCaselessPattern)
-	end
-	return patterns
-end
-
-local function matchWords(searchWords, entry, valueAccessor, ignoreOrder)
-	local value = valueAccessor and valueAccessor(entry) or entry
-	local searchInfo = { ranges = {}, matches = true }
+local function matchWords(searchWords, label, ignoreOrder)
+	local value = label:lower()
+	local searchInfo = { ranges = {}, matches = true, label = label }
 	local lastMatchEnd = 0
 	for _, word in ipairs(searchWords) do
-		local from, to = string.find(value, word, lastMatchEnd + 1)
+		local from, to = string.find(value, word, lastMatchEnd + 1, true)
 		if (from) then
 			local range = { from = from, to = to }
 			table.insert(searchInfo.ranges, range)
@@ -84,9 +71,17 @@ local function matchTerm(searchTerm, list, valueAccessor, ignoreOrder)
 	end
 
 	local searchInfos = {}
-	local searchPatterns = wordsToCaselessPatterns(splitWords(searchTerm))
+	local searchPatterns = splitWords(searchTerm:lower())
+	local chinese = searchTerm:find("[\128-\255]")
 	for idx, entry in ipairs(list) do
-		searchInfos[idx] = matchWords(searchPatterns, entry, valueAccessor, ignoreOrder)
+		local label, alias
+		if valueAccessor then label, alias = valueAccessor(entry) else label = entry end
+		local translated = StripEscapes(locale.Display(alias or label, chinese))
+		local result = matchWords(searchPatterns, translated, ignoreOrder)
+		if not result.matches and translated ~= label then
+			result = matchWords(searchPatterns, label, ignoreOrder)
+		end
+		searchInfos[idx] = result
 	end
 	return searchInfos
 end
@@ -110,11 +105,17 @@ function SearchHostClass:OnSearchChar(char)
 end
 
 function SearchHostClass:OnSearchKeyDown(key)
+	if key == "v" and IsKeyDown("CTRL") then
+		local text = Paste()
+		if text then self:OnSearchChar(text:gsub("%c", "")) end
+		return self
+	end
 	if self:IsSearchActive() and key == "ESCAPE" then
 		self:ResetSearch()
 		return self
 	elseif self:IsSearchActive() and key == "BACK" then
-		self.searchTerm = self.searchTerm:sub(1, -2)
+		local last = utf8.next(self.searchTerm, #self.searchTerm + 1, -1)
+		self.searchTerm = last and self.searchTerm:sub(1, last - 1) or ""
 		self:UpdateSearch()
 		return self
 	end

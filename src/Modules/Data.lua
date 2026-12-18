@@ -771,7 +771,6 @@ data.itemTagSpecialExclusionPattern = {
 			"while you are on Full Life", -- foxshade
 			"when on Full Life",
 			"when on Low Life",
-			"Gain Maximum Life instead of Maximum Energy Shield",
 			"^Socketed Gems are Supported by Level",
 			"^Allocates",
 			"Void Spawns' Life", -- Servant of Decay
@@ -1241,6 +1240,8 @@ data.itemBases = { }
 for _, type in pairs(itemTypes) do
 	LoadModule("Data/Bases/" .. type)(data.itemBases)
 end
+-- Wickerman has base data only; no unique rarity or modifier ownership is assumed.
+LoadModule("Data/Bases/wickerman")(data.itemBases)
 
 ---@class ItemBaseEntry
 ---@field label string
@@ -1302,6 +1303,26 @@ table.sort(data.itemBaseTypeList)
 
 -- Rare templates
 data.rares = LoadModule("Data/Rares")
+-- Some 3.30 exports repeat a normal template or give it the stats of
+-- its Greater variant. Discard only proven aliases so that the database
+-- keyed by item name cannot overwrite the ordinary item with Greater stats.
+do
+	local templates = LoadModule("Data/Viscera")
+	local present, counts, seen = { }, { }, { }
+	for _, raw in ipairs(templates) do
+		local name = raw:match("^[^\n]+\n[^\n]+")
+		counts[name] = (counts[name] or 0) + 1
+		present[raw] = true
+	end
+	data.viscera = { }
+	for _, raw in ipairs(templates) do
+		local name = raw:match("^[^\n]+\n[^\n]+")
+		if not seen[raw] and (counts[name] == 1 or not present["Greater " .. raw]) then
+			t_insert(data.viscera, raw)
+			seen[raw] = true
+		end
+	end
+end
 
 data.casterTagCrucibleUniques = {
 	["Atziri's Rule"] = true,
@@ -1501,3 +1522,5 @@ local mapFile = io.open("Data/ModFoulbornMap.jsonc", "r")
 data.foulbornMap = dkjson.decode(mapFile:read("*a"))
 mapFile:close()
 data.flavourText = LoadModule("Data/FlavourText")
+data.worldAreas = {}
+LoadModule("Data/WorldAreas", data.worldAreas)

@@ -5,7 +5,9 @@ import hashlib
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +28,7 @@ class CandidateSource:
     upstream_commit: str
     source_tree: str
     version: str
+    local_commit: str = ""
 
 TERMS = ("gems.json", "items.json", "passives.json", "uniques.json")
 EXTRA_TERMS = (
@@ -56,6 +59,17 @@ LUA_OVERLAY = (
     "Modules/BuildList.lua",
     "Modules/Localization.lua",
     "Modules/MacCjkFont.lua",
+    "Modules/MacTextInput.lua",
+    "Modules/AtlasLibrary.lua",
+    "Classes/GenesisTab.lua",
+    "Modules/GenesisTree.lua",
+    "Data/Genesis/3_30/tree.json",
+    "Data/Genesis/3_30/Presets.lua",
+    "Data/Atlas/3_30/Presets.lua",
+    "Classes/SearchHost.lua",
+    "Classes/Tooltip.lua",
+    "Classes/ItemDBControl.lua",
+    "Modules/BuildListHelpers.lua",
     "Modules/Main.lua",
 )
 
@@ -64,7 +78,38 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def package(base_app, port, terms, output, *, candidate=None, preview=False):
+def native_hashes(app):
+    folder = app / "Contents/MacOS"
+    libraries = ("libSimpleGraphic", "libEGL", "libGLESv2", "lcurl", "lua-utf8", "lzip", "socket")
+    hashes = {}
+    for name in libraries:
+        path = folder / (name + ".dylib")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing or linked native library: {path.name}")
+        run("/usr/bin/lipo", path, "-verify_arch", "arm64")
+        hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
+
+
+def warm_jewel_cache(src):
+    # Match DataJewelFileLoader.lua: these .zip files contain zlib streams,
+    # sometimes split into numbered parts. Never reuse a previous tree's .bin.
+    folder = src / "Data/TimelessJewelData"
+    for name in ("GloriousVanity", "LethalPride"):
+        archive = folder / (name + ".zip")
+        if archive.is_file():
+            compressed = archive.read_bytes()
+        else:
+            count = len(list(folder.glob(name + ".zip.part*")))
+            compressed = b"".join((folder / f"{name}.zip.part{i}").read_bytes() for i in range(count))
+        try:
+            data = zlib.decompress(compressed)
+        except zlib.error as exc:
+            raise ValueError(f"Invalid or missing jewel data: {name}") from exc
+        (folder / (name + ".bin")).write_bytes(data)
+
+
+def package(base_app, port, terms, output, *, candidate=None, preview=False, preview_suffix=""):
     info = plistlib.loads((base_app / "Contents/Info.plist").read_bytes())
     if candidate is None and info.get("PoBSourceCommit") != SOURCE_COMMIT:
         raise ValueError(f"The English base app must use PoB source {SOURCE_COMMIT}. Use update.py for newer sources.")
@@ -72,10 +117,14 @@ def package(base_app, port, terms, output, *, candidate=None, preview=False):
         raise ValueError("Specify an unused output path ending in .app.")
     if base_app == output or base_app in output.parents:
         raise ValueError("The candidate cannot be placed inside the runtime template.")
+    libraries = native_hashes(base_app)
+    if info.get("PoBNativeLibrarySHA256", libraries) != libraries:
+        raise ValueError("The native libraries do not match the template's recorded hashes.")
     revision = candidate.upstream_commit if candidate else SOURCE_COMMIT
     version = candidate.version if candidate else info["CFBundleShortVersionString"]
-    support_dir = SUPPORT_DIR + ("-Preview" if preview else "")
-    app_name = APP_NAME + (" 预览" if preview else "")
+    tag = "-" + preview_suffix if preview_suffix else ""
+    support_dir = SUPPORT_DIR + ("-Preview" + tag if preview else "")
+    app_name = APP_NAME + (" 预览" + (" " + preview_suffix if preview_suffix else "") if preview else "")
 
     bootstrap = (port / "macos/mac_entry.lua").read_text()
     anchor = 'dofile("Launch.lua")'
@@ -87,6 +136,14 @@ locale.SetLanguage("zh-CN")
 
 ''' + anchor)
 
+    package_source = candidate.root / "src" if candidate else SOURCE
+    if (package_source / "Modules/MacTextInput.lua").is_file():
+        bootstrap = bootstrap.replace(anchor, anchor + """
+local inputOK, inputError = pcall(function()
+    require("Modules.MacTextInput")(launch)
+end)
+if not inputOK then ConPrintf("Could not initialize Mac text input: %s", inputError) end
+""")
     launcher = (port / "macos/launcher.cpp").read_text()
     anchor = "        // Publish the App Support root to SimpleGraphic so it can redirect\n"
     if launcher.count(anchor) != 1:
@@ -122,6 +179,7 @@ locale.SetLanguage("zh-CN")
             for name in ("changelog.txt", "help.txt", "LICENSE.md"):
                 shutil.copy2(candidate.root / name, resources / name)
             shutil.copy2(candidate.root / "manifest.xml", src / "manifest.xml")
+            warm_jewel_cache(src)
         else:
             for relative in LUA_OVERLAY:
                 target = src / relative
@@ -129,7 +187,12 @@ locale.SetLanguage("zh-CN")
                 shutil.copy2(SOURCE / relative, target)
         (src / "mac_entry.lua").write_text(bootstrap)
 
-        glyph_sources = [src / "Locales/zhCN.lua"]
+        glyph_sources = [src / "Locales/zhCN.lua", src / "Data/Atlas/3_30/Presets.lua"]
+        glyph_sources.extend(sorted((src / "Locales/Atlas").glob("*.json")))
+        glyph_sources.extend(src / path for path in (
+            "Classes/GenesisTab.lua", "Modules/GenesisTree.lua",
+            "Data/Genesis/3_30/tree.json", "Data/Genesis/3_30/Presets.lua",
+        ))
         game = src / "Locales/Game"
         if game.exists():
             shutil.rmtree(game)
@@ -144,7 +207,7 @@ locale.SetLanguage("zh-CN")
             glyph_sources.extend(game / name for name in (*TERMS, *extra))
         run("/usr/bin/swiftc", "-O", "-module-cache-path", work / "module-cache",
             "-o", work / "generate", HERE / "generate.swift")
-        run("python3", HERE / "codepoints.py", work / "codepoints.txt", *glyph_sources)
+        run(sys.executable, HERE / "codepoints.py", work / "codepoints.txt", *glyph_sources)
         run(work / "generate", work / "codepoints.txt", src / "Locales")
         digest = hashlib.sha256(bootstrap.encode())
         for path in [*(src / name for name in LUA_OVERLAY), *glyph_sources[1:],
@@ -165,7 +228,7 @@ locale.SetLanguage("zh-CN")
             launcher_path, "-o", exe)
         info.update({
             "CFBundleExecutable": EXECUTABLE,
-            "CFBundleIdentifier": APP_ID + (".preview" if preview else ""),
+            "CFBundleIdentifier": APP_ID + (".preview" + tag if preview else ""),
             "CFBundleName": app_name,
             "CFBundleDisplayName": app_name,
             "CFBundleLocalizations": ["en", "zh_CN"],
@@ -173,16 +236,21 @@ locale.SetLanguage("zh-CN")
             "CFBundleVersion": version,
             "PoBSourceCommit": revision,
             "PoBNativeBaseCommit": info.get("PoBNativeBaseCommit", info["PoBSourceCommit"]),
+            "PoBNativeLibrarySHA256": libraries,
             "PoBAppSupportDirectory": support_dir,
             "PoBChinesePreview": preview,
         })
         if candidate:
             info["PoBMergedSourceTree"] = candidate.source_tree
             info["PoBMacPortCommit"] = PORT_COMMIT
+            if candidate.local_commit:
+                info["PoBLocalSourceCommit"] = candidate.local_commit
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         run("/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp=none",
             "--entitlements", port / "macos/entitlements.plist", "--sign", "-", app)
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+        if native_hashes(app) != libraries:
+            raise ValueError("Native libraries changed while creating the signed app.")
         app.rename(output)
 
 

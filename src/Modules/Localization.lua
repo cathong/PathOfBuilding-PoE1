@@ -11,6 +11,12 @@ function locale.SetLanguage(language)
 	end
 end
 
+function locale.ShowOriginal()
+	if locale.language ~= "zh-CN" then return false end
+	if locale.shiftHeld then return locale.shiftHeld() end
+	return not not IsKeyDown("SHIFT")
+end
+
 local function leadingColours(text)
 	local last = 1
 	while true do
@@ -46,22 +52,33 @@ local function dictionary(category)
 			data = require("dkjson").decode(file:read("*a"))
 			file:close()
 		end
-		gameTerms[category] = type(data) == "table" and type(data.entries) == "table" and data.entries or { }
+		local entries = type(data) == "table" and type(data.entries) == "table" and data.entries or { }
+		-- 2.69 added the missing tier prefix on these two Viscera. Older game
+		-- dictionaries have only the unprefixed titles, still used by old saves.
+		if category == "items" then
+			for _, name in ipairs({ "Lion's Claws 2", "Bat's Wings 2" }) do
+				local greater = "Greater " .. name
+				if entries[name] and not entries[greater] then
+					entries[greater] = "高阶" .. entries[name]
+				end
+			end
+		end
+		gameTerms[category] = entries
 	end
 	return gameTerms[category]
 end
 
 -- Display names are independent of parser keys, item text and save data.
-function locale.Term(category, text)
-	if locale.language ~= "zh-CN" or type(text) ~= "string" then
+function locale.Term(category, text, forSearch)
+	if (not forSearch and locale.language ~= "zh-CN") or type(text) ~= "string" then
 		return text
 	end
 	return dictionary(category)[text] or text
 end
 
-function locale.PassiveName(id, name)
-	if locale.language ~= "zh-CN" or type(name) ~= "string" then return name end
-	return dictionary("tree_names")[tostring(id) .. "\t" .. name:match("^%s*(.-)%s*$")] or locale.Term("passives", name)
+function locale.PassiveName(id, name, forSearch)
+	if (not forSearch and locale.language ~= "zh-CN") or type(name) ~= "string" then return name end
+	return dictionary("tree_names")[tostring(id) .. "\t" .. name:match("^%s*(.-)%s*$")] or locale.Term("passives", name, forSearch)
 end
 
 -- Retain the source argument order so translations can reorder numbered values.
@@ -287,10 +304,11 @@ local function displayLine(text)
 	return text
 end
 
-function locale.Display(text)
-	if locale.language ~= "zh-CN" or type(text) ~= "string" or not text:find("[A-Za-z]") then
+function locale.Display(text, forSearch)
+	if (not forSearch and locale.language ~= "zh-CN") or type(text) ~= "string" or not text:find("[A-Za-z]") then
 		return text
 	end
+	if not messages then messages = require("Locales.zhCN") end
 	local cached = displayCache[text]
 	if cached then return cached end
 	if not displayEntries then loadDisplayEntries() end

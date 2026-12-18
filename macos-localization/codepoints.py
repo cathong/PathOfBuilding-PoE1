@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed an atlas with GB2312 level-one Hanzi and common CJK punctuation."""
+"""Seed an atlas with basic Hanzi, common punctuation and dictionary glyphs."""
 import argparse
 import json
 import unicodedata
@@ -14,6 +14,7 @@ def common_characters():
                 chars.update(bytes([lead, trail]).decode("gb2312"))
             except UnicodeDecodeError:
                 pass
+    chars.update(chr(cp) for cp in range(0x4E00, 0xA000))
     return chars
 
 

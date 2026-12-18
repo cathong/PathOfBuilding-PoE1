@@ -18,6 +18,7 @@ INSTALL = Path.home() / "Applications/Path of Building PoE1 中文.app"
 GIT = "/usr/bin/git"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+PREVIEW_SUFFIX = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,31}")
 HERE = Path(__file__).resolve().parent
 ARCHIVE_PATHS = ("src", "runtime/lua", "runtime/SimpleGraphic", "manifest.xml",
                  "changelog.txt", "help.txt", "LICENSE.md")
@@ -103,8 +104,18 @@ def check_existing(template):
         raise ValueError("Use the installed Chinese app (or its production backup) as the native runtime template.")
     if info.get("PoBAppSupportDirectory", SUPPORT_DIR) != SUPPORT_DIR:
         raise ValueError("This app does not use the expected existing User directory.")
+    if info.get("PoBNativeCompatibilityVerified") is False or info.get("PoBMacPortCommit", PORT_COMMIT) != PORT_COMMIT:
+        raise ValueError("The native runtime template is unverified or uses a different Mac port.")
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", template], check=True)
     return info
+
+
+def check_native_tree(repo, native_base, tree):
+    changes = git(repo, "diff", "--name-only", native_base, tree, "--",
+                  "runtime/", "src/_SimpleGraphic.def.lua",
+                  ":(exclude)runtime/lua/**", ":(exclude)runtime/SimpleGraphic/**")
+    if changes:
+        raise ValueError("Native runtime files changed. Validate a matching macOS runtime before packaging:\n" + changes)
 
 
 def prepare(args):
@@ -126,8 +137,8 @@ def prepare(args):
         if template in out.parents or out == INSTALL.resolve() or INSTALL.resolve() in out.parents:
             raise ValueError("This tool only stages candidates. It cannot write into the installed app.")
         support = Path.home() / "Library/Application Support" / SUPPORT_DIR
-        if support in out.parents or support.with_name(SUPPORT_DIR + "-Preview") in out.parents:
-            raise ValueError("Do not stage a candidate inside either PoB data directory.")
+        if any(parent.parent == support.parent and parent.name.startswith(SUPPORT_DIR) for parent in out.parents):
+            raise ValueError("Do not stage a candidate inside a PoB data directory.")
     else:
         out = None
     with tempfile.TemporaryDirectory(dir=out.parent if out else None, prefix=".pob-zh-update-") as scratch:
@@ -152,11 +163,12 @@ def prepare(args):
             raise ValueError("This checkout does not contain the expected Chinese source baseline.")
         if not ancestor(checkout, native_base, target):
             raise ValueError("Cannot establish native runtime ancestry for this candidate.")
-        native_changes = git(checkout, "diff", "--name-only", native_base, target, "--",
-                             "runtime/", "src/_SimpleGraphic.def.lua",
-                             ":(exclude)runtime/lua/**", ":(exclude)runtime/SimpleGraphic/**")
-        if native_changes:
-            raise ValueError("Upstream native runtime files changed. Validate a matching macOS runtime before packaging:\n" + native_changes)
+        check_native_tree(checkout, native_base, target)
+        if "PoBAuditedNativeAPIHash" in info:
+            # The original compatibility audit hashed the stripped Git text.
+            api = git(checkout, "show", f"{native_base}:src/_SimpleGraphic.def.lua")
+            if hashlib.sha256(api.encode()).hexdigest() != info["PoBAuditedNativeAPIHash"]:
+                raise ValueError("The audited native API does not match the recorded runtime baseline.")
         if args.check_only:
             print("Upstream unchanged." if installed == target else "New upstream commit found; preview required.")
             return
@@ -172,20 +184,28 @@ def prepare(args):
             files = git(checkout, "diff", "--name-only", "--diff-filter=U")
             raise ValueError("The Chinese changes need a manual merge in a maintenance checkout. No app was produced.\n" + files) from e
         tree = git(checkout, "write-tree")
+        check_native_tree(checkout, native_base, tree)
         manifest = work / "export"
         export_tree(checkout, tree, manifest)
         version = version_from_manifest(manifest / "manifest.xml")
-        if (manifest / "src/first.run").exists():
-            raise ValueError("A first.run marker would enable the upstream updater. Refusing to package.")
-        for file in ("Locales/zhCN.lua", "Modules/Localization.lua", "Modules/MacCjkFont.lua"):
+        for marker in ("first.run", "portable-atlas.cfg"):
+            if (manifest / "src" / marker).exists():
+                raise ValueError(f"Unexpected startup marker in the Mac source tree: {marker}")
+        for file in ("Locales/zhCN.lua", "Modules/Localization.lua", "Modules/MacCjkFont.lua", "Modules/MacTextInput.lua"):
             if not (manifest / "src" / file).is_file():
                 raise ValueError(f"Missing localization file in merged source: {file}")
+        for file in ("Classes/AtlasTab.lua", "Modules/AtlasPlan.lua", "Modules/AtlasLibrary.lua", "Data/Atlas/3_30/tree.json"):
+            if not (manifest / "src" / file).is_file():
+                raise ValueError(f"Missing 3.30 Atlas file in merged source: {file}")
         # Launch must still put the real Builds and Settings in the stable User directory.
         main = (manifest / "src/Modules/Main.lua").read_text()
         if 'GetScriptPath() .. "/../User/"' not in main or "locale.macFont" not in main:
             raise ValueError("The merged source no longer has the known separate User directory. Review manually.")
+        if "pcall(dofile, GetScriptPath() .. '/../LocalBuildLinks/open.lua')" not in main:
+            raise ValueError("The merged Main module would lose the external build link hook on cache refresh.")
         package(template, port, terms, out,
-                candidate=CandidateSource(manifest, target, tree, version), preview=not args.production)
+                candidate=CandidateSource(manifest, target, tree, version, fork_head),
+                preview=not args.production, preview_suffix=args.preview_suffix)
         print(f"Candidate: {out}\nVersion: {version}\nMerged source tree: {tree}")
         if terms:
             for file in (*TERMS, *EXTRA_TERMS):
@@ -210,9 +230,12 @@ def main():
     parser.add_argument("--output", type=Path, help="Unused destination ending in .app")
     parser.add_argument("--production", action="store_true",
                         help="Stage a production bundle with the existing identity and User path. Does not install it.")
+    parser.add_argument("--preview-suffix", default="", help="Use a separate preview app identity and User path")
     args = parser.parse_args()
     if args.check_only and (args.output or args.production):
         parser.error("--check-only does not create an output")
+    if args.preview_suffix and (args.production or args.check_only or not PREVIEW_SUFFIX.fullmatch(args.preview_suffix)):
+        parser.error("--preview-suffix needs a preview build and 1–32 ASCII letters, digits or hyphens, starting with a letter or digit")
     if not args.check_only and (not args.port or not args.output):
         parser.error("packaging needs --port and --output")
     try:

@@ -48,7 +48,7 @@ function EditClass:EditControl(anchor, rect, init, prompt, filter, limit, change
 	self:TooltipHost()
 	self:SetText(init or "")
 	self.prompt = prompt
-	self.filter = filter or (main.unicode and "%c" or "^%w%p ")
+	self.filter = filter or "%c"
 	self.filterPattern = "["..self.filter.."]"
 	self.limit = limit
 	self.changeFunc = changeFunc
@@ -151,7 +151,7 @@ function EditClass:ReplaceSel(text)
 	local left = m_min(self.caret, self.sel)
 	local right = m_max(self.caret, self.sel)
 	local newBuf = self.buf:sub(1, left - 1) .. text .. self.buf:sub(right)
-	if self.limit and #newBuf > self.limit then
+	if self.limit and (utf8.len(newBuf) or #newBuf) > self.limit then
 		return
 	end
 	self.buf = newBuf
@@ -173,7 +173,7 @@ function EditClass:Insert(text)
 		return
 	end
 	local newBuf = self.buf:sub(1, self.caret - 1) .. text .. self.buf:sub(self.caret)
-	if self.limit and #newBuf > self.limit then
+	if self.limit and (utf8.len(newBuf) or #newBuf) > self.limit then
 		return
 	end
 	self.buf = newBuf
@@ -537,7 +537,6 @@ function EditClass:OnKeyDown(key, doubleClick)
 			if self.pasteFilter then
 				text = self.pasteFilter(text)
 			end
-			text = text:gsub("[\128-\255]","?")
 			if self.sel and self.sel ~= self.caret then
 				self:ReplaceSel(text)
 			else
@@ -556,7 +555,7 @@ function EditClass:OnKeyDown(key, doubleClick)
 				self.caret = self.caret - #utf8.match(self.buf:sub(1, self.caret-1), "[%s%p]*$")
 				self.caret = self.caret - #utf8.match(self.buf:sub(1, self.caret-1), "%w*$")
 			else
-				self.caret = utf8.next(self.buf, self.caret, -1) or 0
+				self.caret = utf8.next(self.buf, self.caret, -1) or 1
 			end
 			self.lastUndoState.caret = self.caret
 			self:ScrollCaretIntoView()
@@ -610,53 +609,25 @@ function EditClass:OnKeyDown(key, doubleClick)
 		self.sel = shift and (self.sel or self.caret) or nil
 		local width, height = self:GetSize()
 		self:MoveCaretVertically(height - 18)
-	elseif key == "BACK" then
+	elseif key == "BACK" or key == "DELETE" then
 		if self.sel and self.sel ~= self.caret then
 			self:ReplaceSel("")
-		elseif self.caret > 1 then
-			local len = 1
-			if IsKeyDown("CTRL") then
-				while self.caret - len > 1 and self.buf:sub(self.caret - len, self.caret - len):match("%s") and not self.buf:sub(self.caret - len - 1, self.caret - len - 1):match("\n") do
-					len = len + 1
-				end
-				if self.buf:sub(self.caret - len, self.caret - len):match("%w") then
-					while self.caret - len > 1 and self.buf:sub(self.caret - len - 1, self.caret - len - 1):match("%w") do
-						len = len + 1
-					end
-				end
+		else
+			local before = key == "BACK"
+			local edge
+			if before and self.caret > 1 then
+				local prefix = self.buf:sub(1, self.caret - 1)
+				local word = ctrl and (utf8.match(prefix, "%w+[ \t]*$") or utf8.match(prefix, "[ \t]+$"))
+				edge = word and self.caret - #word or utf8.next(self.buf, self.caret, -1)
+			elseif not before and self.caret <= #self.buf then
+				local suffix = self.buf:sub(self.caret)
+				local word = ctrl and (utf8.match(suffix, "^[ \t]*%w+") or utf8.match(suffix, "^[ \t]+"))
+				edge = word and self.caret + #word or utf8.next(self.buf, self.caret, 1) or #self.buf + 1
 			end
-			self.buf = self.buf:sub(1, self.caret - 1 - len) .. self.buf:sub(self.caret)
-			self.caret = self.caret - len
-			self.sel = nil
-			self:ScrollCaretIntoView()
-			self.blinkStart = GetTime()
-			if self.changeFunc then
-				self.changeFunc(self.buf)
+			if edge and edge ~= self.caret then
+				self.sel = edge
+				self:ReplaceSel("")
 			end
-			self:AddUndoState()
-		end
-	elseif key == "DELETE" then
-		if self.sel and self.sel ~= self.caret then
-			self:ReplaceSel("")
-		elseif self.caret <= #self.buf then
-			local len = 1
-			if IsKeyDown("CTRL") then
-				while self.caret + len <= #self.buf and self.buf:sub(self.caret + len - 1, self.caret + len - 1):match("%s") and not self.buf:sub(self.caret + len, self.caret + len):match("\n") do
-					len = len + 1
-				end
-				if self.buf:sub(self.caret + len - 1, self.caret + len - 1):match("%w") then
-					while self.caret + len <= #self.buf and self.buf:sub(self.caret + len, self.caret + len):match("%w") do
-						len = len + 1
-					end
-				end
-			end
-			self.buf = self.buf:sub(1, self.caret - 1) .. self.buf:sub(self.caret + len)
-			self.sel = nil
-			self.blinkStart = GetTime()
-			if self.changeFunc then
-				self.changeFunc(self.buf)
-			end
-			self:AddUndoState()
 		end
 	elseif key == "TAB" then
 		return self.Object:TabAdvance(shift and -1 or 1)
